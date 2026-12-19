@@ -43,9 +43,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         logger.info(f"Handling {kind} for {request_id}")
 
         if kind == 'ticket.created':
-            process_ticket(client, payload["ticket_id"], request_id)
+            process_ticket(client, payload["ticket_id"], request_id, body["virtual_now"])
         elif kind == 'approval.decided':
-            process_approval(client, payload["approval_id"], payload["decision"], request_id)
+            process_approval(client, payload["approval_id"], payload["decision"], request_id, body["virtual_now"])
 
 def run():
     port = int(os.environ.get("PORT", 8799))
