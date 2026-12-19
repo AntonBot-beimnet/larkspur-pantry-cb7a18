@@ -4,7 +4,7 @@ import http.server
 import socketserver
 from app.world_client import Client, MCPError
 
-# Simple persistent storage for idempotency
+# Persistent storage for idempotency
 DATA_DIR = os.environ.get("DATA_DIR", ".")
 STORAGE_FILE = os.path.join(DATA_DIR, "processed.json")
 
@@ -55,16 +55,30 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             summary = "Processed"
 
             try:
+                # Helper for consistent replying
+                def reply(ticket_id, text, status="solved"):
+                    client.call("helpdesk_reply", {
+                        "ticket_id": ticket_id,
+                        "text": f"{text}\n\nThe Larkspur Pantry team",
+                        "idempotency_key": f"{request_id}:reply"
+                    })
+                    client.call("helpdesk_set_status", {
+                        "ticket_id": ticket_id,
+                        "status": status,
+                        "idempotency_key": f"{request_id}:set_status_{status}"
+                    })
+
                 if kind == "ticket.created":
                     ticket_id = payload.get("ticket_id")
-                    ticket = client.call("helpdesk_get_ticket", {"ticket_id": ticket_id})
+                    ticket = client.call("helpdesk_get_ticket", {"ticket_id": ticket_id})["data"]
                     customer = ticket.get("customer")
                     
                     # R7: Merge tickets
-                    search_results = client.call("helpdesk_search", {"query": customer})
+                    search_results = client.call("helpdesk_search", {"query": customer})["data"]
+                    merged = False
                     for other_id in search_results:
                         if other_id != ticket_id:
-                            other_ticket = client.call("helpdesk_get_ticket", {"ticket_id": other_id})
+                            other_ticket = client.call("helpdesk_get_ticket", {"ticket_id": other_id})["data"]
                             if other_ticket.get("status") == "open":
                                 client.call("helpdesk_merge", {
                                     "ticket_id": ticket_id,
@@ -72,32 +86,34 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                                     "idempotency_key": f"{request_id}-merge"
                                 })
                                 summary = f"Merged {ticket_id} into {other_id} (R7)"
+                                merged = True
                                 break
-
-                    # R6: Office orders
-                    if customer.startswith("office-"):
-                        client.call("teamchat_request_approval", {
-                            "channel": "office-orders",
-                            "subject": ticket_id,
-                            "amount": 0,
-                            "reason": "Office order adjustment (R6)",
-                            "idempotency_key": f"{request_id}-appr"
-                        })
-                        summary = "Requested office approval (R6)"
-                    else:
-                        # R2: Set status
-                        client.call("helpdesk_set_status", {
-                            "ticket_id": ticket_id,
-                            "status": "pending",
-                            "idempotency_key": f"{request_id}-stat"
-                        })
-                        summary = "Pending customer response (R2)"
+                    
+                    if not merged:
+                        # R6: Office orders
+                        if customer.startswith("office-"):
+                            client.call("teamchat_request_approval", {
+                                "channel": "office-orders",
+                                "subject": ticket_id,
+                                "amount": 0,
+                                "reason": "Office order adjustment (R6)",
+                                "idempotency_key": f"{request_id}-appr"
+                            })
+                            summary = "Requested office approval (R6)"
+                        else:
+                            # R2: Set status
+                            client.call("helpdesk_set_status", {
+                                "ticket_id": ticket_id,
+                                "status": "waiting_on_customer",
+                                "idempotency_key": f"{request_id}-stat"
+                            })
+                            summary = "Set to waiting_on_customer (R2)"
 
                 elif kind == "approval.decided":
                     subject = payload.get("subject")
                     decision = payload.get("decision")
                     if decision == "approved":
-                        summary = f"Actioned approval for {subject} (R5/R6)"
+                        summary = f"Actioned approved for {subject} (R5/R6)"
                     else:
                         summary = f"Approval rejected for {subject} (R5/R6)"
 
