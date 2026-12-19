@@ -4,7 +4,7 @@ You are building the **whole app** for this client, in Python 3 (standard librar
 (you may add more files under `app/`). Read every file named below before you start. Work only in this folder.
 
 ## What the app is
-Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items. Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right. Talk to the team.
+Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00.
 
 ## How the harness runs and calls your app (the contract; do not change it)
 - Started as `python3 -m app` from this folder. Environment variables:
@@ -44,6 +44,3 @@ amounts, limits, dates and "has this been paid already" must be decided by your 
 1. `python3 -m app` starts and answers /health (try it: `PORT=8799 ... python3 -m app &`, then curl, then stop it).
 2. Every rule in mold.json is handled in code, with its id in a comment.
 3. Reply DONE with a list of the rule ids you implemented.
-
-## Your last version failed checks
-Read FEEDBACK.md: each line names a rule and what went wrong. Fix the code, keep what works.

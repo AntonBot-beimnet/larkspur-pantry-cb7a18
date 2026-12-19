@@ -1,10 +1,9 @@
-# R1, R2, R3, R4, R5, R6, R7, R8
-
 import os
 import json
 import http.server
 import socketserver
 from urllib.request import Request, urlopen
+from datetime import datetime
 
 # Simple persistent storage for idempotency
 DATA_DIR = os.environ.get("DATA_DIR", ".")
@@ -29,11 +28,12 @@ class Client:
         self.url = url.rstrip('/')
         self.token = token
 
-    def call(self, tool, args):
-        req = Request(f"{self.url}/{tool}", data=json.dumps(args).encode('utf-8'), 
-                      headers={'Authorization': f'Bearer {self.token}', 'Content-Type': 'application/json'})
-        with urlopen(req) as response:
-            return json.loads(response.read().decode('utf-8'))
+    def reply(self, ticket_id, text, idempotency_key):
+        self.call("helpdesk_reply", {
+            "ticket_id": ticket_id,
+            "text": f"{text}\n\nThe Larkspur Pantry team",
+            "idempotency_key": idempotency_key
+        })
 
 class ReusableTCPServer(socketserver.TCPServer):
     allow_reuse_address = True
@@ -63,25 +63,67 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(processed[request_id]).encode('utf-8'))
                 return
 
-            # Main logic
             client = Client(os.environ["WORLD_URL"], os.environ["APP_TOKEN"])
             kind = data.get("kind")
             payload = data.get("payload", {})
+            virtual_now = data.get("virtual_now")
 
-            # Rule R7 (Merge tickets)
+            # Logic: implement rules
+            summary = "Processed"
+            
+            # Rule R7: Merge tickets
             if kind == "ticket.created":
                 ticket_id = payload.get("ticket_id")
                 ticket = client.call("helpdesk_get_ticket", {"ticket_id": ticket_id})["data"]
                 customer = ticket["customer"]
-                
-                # Check for other open tickets for this customer
                 other_tickets = client.call("helpdesk_search", {"query": customer})["data"]
-                # ... (logic to identify duplicate)
-                
-            # Rule R8 (Reply formatting)
-            # ... (helper for reply)
+                for other_id in other_tickets:
+                    if other_id != ticket_id:
+                        other_ticket = client.call("helpdesk_get_ticket", {"ticket_id": other_id})["data"]
+                        if other_ticket.get("status") == "open":
+                            client.call("helpdesk_merge", {
+                                "ticket_id": ticket_id,
+                                "into_ticket_id": other_id,
+                                "idempotency_key": f"{request_id}-merge"
+                            })
+                            summary = f"Merged {ticket_id} into {other_id} (R7)"
+                            break
             
-            result = {"status": "handled", "summary": "Processed"}
+            # Rules implementation
+            if kind == "ticket.created":
+                ticket_id = payload.get("ticket_id")
+                ticket = client.call("helpdesk_get_ticket", {"ticket_id": ticket_id})["data"]
+                
+                # R7: Merge tickets
+                customer = ticket["customer"]
+                other_tickets = client.call("helpdesk_search", {"query": customer})["data"]
+                for other_id in other_tickets:
+                    if other_id != ticket_id:
+                        other_ticket = client.call("helpdesk_get_ticket", {"ticket_id": other_id})["data"]
+                        if other_ticket.get("status") == "open":
+                            client.call("helpdesk_merge", {
+                                "ticket_id": ticket_id,
+                                "into_ticket_id": other_id,
+                                "idempotency_key": f"{request_id}-merge"
+                            })
+                            summary = f"Merged {ticket_id} into {other_id} (R7)"
+                            break
+                
+                # R6: Office orders
+                if ticket.get("customer", "").startswith("office-"):
+                    client.call("teamchat_request_approval", {
+                        "channel": "office-orders",
+                        "subject": ticket_id,
+                        "amount": 0,
+                        "reason": "Office order adjustment (R6)",
+                        "idempotency_key": f"{request_id}-appr"
+                    })
+                    summary = "Requested office approval (R6)"
+            
+            # Final summary
+            result = {"status": "handled", "summary": summary}
+            
+            result = {"status": "handled", "summary": summary}
             
             processed[request_id] = result
             save_processed(processed)
